@@ -1,4 +1,7 @@
 <div align="center">
+<a href="https://github.com/trusera/ai-bom/actions/workflows/ci.yml">
+  <img src="https://github.com/trusera/ai-bom/actions/workflows/ci.yml/badge.svg" alt="CI" />
+</a>
   <img src="https://raw.githubusercontent.com/Trusera/ai-bom/main/assets/logo.png" alt="AI-BOM Logo" width="120" />
   <br /><br />
   <h1>AI-BOM</h1>
@@ -17,7 +20,7 @@
   <a href="#agent-sdks">SDKs</a>&ensp;&middot;&ensp;
   <a href="#n8n-community-node">n8n Node</a>&ensp;&middot;&ensp;
   <a href="#cicd-integration">CI/CD</a>&ensp;&middot;&ensp;
-  <a href="#comparison">Compare</a>&ensp;&middot;&ensp;
+  <a href="docs/comparison.md">Compare</a>&ensp;&middot;&ensp;
   <a href="#architecture">Docs</a>
 </div>
 
@@ -58,7 +61,8 @@ ai-bom scan . -f sarif -o results.sarif
 
 # Fail CI on critical findings
 ai-bom scan . --fail-on critical --quiet
-```
+
+
 
 <details>
 <summary>Alternative: Install in a virtual environment</summary>
@@ -123,6 +127,8 @@ The image is published to `ghcr.io/trusera/ai-bom` on every tagged release.
 | Model Files | .gguf, .safetensors, .onnx, .pt binary model files | Model File |
 
 **25+ AI SDKs detected** across Python, JavaScript, TypeScript, Java, Go, Rust, and Ruby.
+
+**Optional LLM enrichment** — use `--llm-enrich` to extract specific model names (e.g., gpt-4o, claude-3-opus) from code via OpenAI, Anthropic, or local Ollama models. See [docs/enrichment.md](docs/enrichment.md).
 
 ---
 
@@ -283,6 +289,8 @@ Scan all your n8n workflows for AI security risks — directly inside n8n. One n
 3. Activate the workflow
 4. Visit `http://your-n8n-url/webhook/trusera`
 
+
+
 That's it. The node fetches all workflows, scans them, and serves an interactive HTML dashboard.
 
 ### Included Nodes
@@ -306,6 +314,7 @@ That's it. The node fetches all workflows, scans them, and serves an interactive
 - Optional password protection (AES-256-GCM encrypted, client-side decryption)
 
 ---
+> Looking for AI-BOM ecosystem comparisons? See [AI-BOM Tool Comparison](docs/comparison.md).
 
 ## Comparison
 

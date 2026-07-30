@@ -148,6 +148,27 @@ def _clone_repo(url: str) -> Path:
         )
         raise typer.Exit(EXIT_ERROR) from None
 
+    # Validate URL scheme — positive allowlist to prevent SSRF
+    import urllib.parse
+
+    parsed = urllib.parse.urlparse(url)
+    allowed_schemes = ("http", "https", "ssh")
+    is_git_ssh = url.startswith("git@")  # git@host:repo has empty scheme
+
+    if not is_git_ssh and parsed.scheme not in allowed_schemes:
+        console.print("[red]Unsupported URL scheme. Use https:// or git@[/red]")
+        raise typer.Exit(EXIT_ERROR) from None
+    if parsed.scheme == "http" and parsed.hostname not in (
+        "localhost",
+        "127.0.0.1",
+        "0.0.0.0",  # noqa: S104 — comparing hostname, not binding
+        "::1",
+    ):
+        console.print(
+            "[yellow]Warning: Using insecure http:// URL. Consider using https://[/yellow]"
+        )
+        logger.warning("Non-HTTPS git URL used: %s", parsed.scheme)
+
     try:
         tmp = Path(tempfile.mkdtemp(prefix="ai-bom-"))
         console.print("[cyan]Cloning repository to temporary directory...[/cyan]")
@@ -282,7 +303,8 @@ def scan(
         "table",
         "--format",
         "-f",
-        help="Output format: table, cyclonedx, json, html, markdown, sarif, spdx3, csv, junit",
+        help="Output format: table, cyclonedx, json, html, markdown,"
+        " sarif, spdx3, csv, junit, cisco-aibom",
     ),
     output: Optional[str] = typer.Option(
         None,
@@ -381,11 +403,47 @@ def scan(
         "--telemetry/--no-telemetry",
         help="Enable/disable anonymous telemetry (overrides AI_BOM_TELEMETRY env var)",
     ),
+    llm_enrich: bool = typer.Option(
+        False,
+        "--llm-enrich",
+        help="Use an LLM to extract model names from code snippets (requires ai-bom[enrich])",
+    ),
+    llm_model: str = typer.Option(
+        "gpt-4o-mini",
+        "--llm-model",
+        help="LLM model for enrichment (e.g. gpt-4o-mini, anthropic/claude-3-haiku, ollama/llama3)",
+    ),
+    llm_api_key: Optional[str] = typer.Option(
+        None,
+        "--llm-api-key",
+        help="API key for the LLM provider (falls back to provider env vars like OPENAI_API_KEY)",
+    ),
+    llm_base_url: Optional[str] = typer.Option(
+        None,
+        "--llm-base-url",
+        help="Custom base URL for LLM API (e.g. http://localhost:11434 for Ollama)",
+    ),
 ) -> None:
     """Scan a directory or repository for AI/LLM components."""
     # --json / -j overrides --format
     if json_output:
         format = "json"
+
+    # Validate --llm-enrich dependency early
+    if llm_enrich:
+        try:
+            import litellm  # noqa: F401
+        except ImportError:
+            console.print(
+                "[red]LLM enrichment requires litellm. "
+                "Install with: pip install ai-bom[enrich][/red]"
+            )
+            raise typer.Exit(EXIT_ERROR) from None
+        if not quiet and not llm_model.startswith("ollama/"):
+            console.print(
+                "[yellow]Warning: LLM enrichment sends code snippets to an external API. "
+                "Use ollama/* models for local-only processing.[/yellow]"
+            )
 
     # Setup logging
     _setup_logging(verbose=verbose, debug=debug)
@@ -411,6 +469,8 @@ def scan(
         console.print("[cyan]Deep scanning (AST mode) enabled.[/cyan]")
 
     # Resolve target path
+    scan_path = Path(".")
+    is_temp = False
     try:
         scan_path, is_temp = _resolve_target(target, n8n_local, n8n_url)
     except typer.Exit:
@@ -557,6 +617,23 @@ def scan(
         # Calculate scan duration
         end_time = time.time()
         result.summary.scan_duration_seconds = end_time - start_time
+
+        # LLM enrichment (optional post-processing)
+        if llm_enrich and result.components:
+            from ai_bom.enrichment import enrich_components
+
+            if format == "table" and not quiet:
+                console.print("[cyan]Running LLM enrichment...[/cyan]")
+            enriched = enrich_components(
+                result.components,
+                scan_path=scan_path,
+                model=llm_model,
+                api_key=llm_api_key,
+                base_url=llm_base_url,
+                quiet=quiet,
+            )
+            if format == "table" and not quiet:
+                console.print(f"[green]Enriched {enriched} component(s) with model names[/green]")
 
         # Build summary
         result.build_summary()
@@ -730,7 +807,8 @@ def scan_cloud(
         "table",
         "--format",
         "-f",
-        help="Output format: table, cyclonedx, json, html, markdown, sarif, spdx3, csv, junit",
+        help="Output format: table, cyclonedx, json, html, markdown,"
+        " sarif, spdx3, csv, junit, cisco-aibom",
     ),
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Output file path"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress banner and progress"),
@@ -876,6 +954,10 @@ def demo() -> None:
         validate_schema=False,
         json_output=False,
         telemetry=None,
+        llm_enrich=False,
+        llm_model="gpt-4o-mini",
+        llm_api_key=None,
+        llm_base_url=None,
     )
 
 
@@ -979,7 +1061,7 @@ def dashboard(
 
 @app.command()
 def serve(
-    host: str = typer.Option("0.0.0.0", help="Host to bind"),  # noqa: S104
+    host: str = typer.Option("127.0.0.1", help="Host to bind"),
     port: int = typer.Option(8080, help="Port to bind"),
 ) -> None:
     """Start the AI-BOM REST API server."""

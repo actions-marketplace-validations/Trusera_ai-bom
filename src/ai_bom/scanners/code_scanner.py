@@ -20,6 +20,7 @@ from ai_bom.config import (
 )
 from ai_bom.detectors.endpoint_db import detect_api_key
 from ai_bom.detectors.llm_patterns import LLM_PATTERNS, get_all_dep_names
+from ai_bom.detectors.model_registry import lookup_model
 from ai_bom.models import AIComponent, ComponentType, SourceLocation, UsageType
 from ai_bom.scanners.base import BaseScanner
 
@@ -68,10 +69,6 @@ class CodeScanner(BaseScanner):
         """
         components: list[AIComponent] = []
 
-        # Track which files/SDKs we've already created components for
-        # to avoid duplicates: key = (sdk_name, file_path)
-        seen_components: set[tuple[str, str]] = set()
-
         # Handle single file scanning
         scan_dir = path if path.is_dir() else path.parent
 
@@ -110,9 +107,9 @@ class CodeScanner(BaseScanner):
         # Phase B: Source code scan
         if path.is_file() and path.suffix in SCANNABLE_EXTENSIONS["code"]:
             # Single file mode: scan just this file
-            source_components = self._scan_single_source_file(path, declared_deps, seen_components)
+            source_components = self._scan_single_source_file(path, declared_deps)
         else:
-            source_components = self._scan_source_files(scan_dir, declared_deps, seen_components)
+            source_components = self._scan_source_files(scan_dir, declared_deps)
         components.extend(source_components)
 
         return components
@@ -203,7 +200,6 @@ class CodeScanner(BaseScanner):
         self,
         path: Path,
         declared_deps: set[str],
-        seen_components: set[tuple[str, str]],
     ) -> list[AIComponent]:
         """Scan a single source file for AI SDK usage."""
         components: list[AIComponent] = []
@@ -235,11 +231,42 @@ class CodeScanner(BaseScanner):
                 usage_matched = any(re.search(up, line) for up in pat.usage_patterns)
                 if import_matched or usage_matched:
                     if pat.sdk_name in file_seen_sdks:
+                        if pat.model_extraction and usage_matched:
+                            model_match = re.search(pat.model_extraction, line)
+                            if model_match:
+                                model_name = model_match.group(1)
+                                model_flags: list[str] = []
+                                if model_name in DEPRECATED_MODELS:
+                                    model_flags.append("deprecated_model")
+                                if not self._is_model_pinned(model_name):
+                                    model_flags.append("unpinned_model")
+                                if model_flags:
+                                    provider = pat.provider
+                                    metadata = lookup_model(model_name)
+                                    if metadata:
+                                        provider = str(metadata["provider"])
+                                    component = AIComponent(
+                                        name=f"{pat.sdk_name} Model",
+                                        type=ComponentType.model,
+                                        provider=provider,
+                                        model_name=model_name,
+                                        usage_type=pat.usage_type,
+                                        location=SourceLocation(
+                                            file_path=str(path),
+                                            line_number=line_num,
+                                            context_snippet=line.strip()[:200],
+                                        ),
+                                        flags=model_flags,
+                                        source="code",
+                                    )
+                                    components.append(component)
                         continue
                     file_seen_sdks.add(pat.sdk_name)
                     is_shadow_ai = not self._is_declared(pat.dep_names, declared_deps)
                     model_name = ""
                     flags: list[str] = []
+                    provider = pat.provider
+
                     if pat.model_extraction and usage_matched:
                         model_match = re.search(pat.model_extraction, line)
                         if model_match:
@@ -248,12 +275,16 @@ class CodeScanner(BaseScanner):
                                 flags.append("deprecated_model")
                             if not self._is_model_pinned(model_name):
                                 flags.append("unpinned_model")
+                            metadata = lookup_model(model_name)
+                            if metadata:
+                                provider = str(metadata["provider"])
+
                     if is_shadow_ai:
                         flags.append("shadow_ai")
                     component = AIComponent(
                         name=pat.sdk_name,
                         type=pat.component_type,
-                        provider=pat.provider,
+                        provider=provider,
                         model_name=model_name,
                         usage_type=pat.usage_type,
                         location=SourceLocation(
@@ -374,14 +405,12 @@ class CodeScanner(BaseScanner):
         self,
         path: Path,
         declared_deps: set[str],
-        seen_components: set[tuple[str, str]],
     ) -> list[AIComponent]:
         """Scan source files for AI SDK usage.
 
         Args:
             path: Root path to scan
             declared_deps: Set of declared dependencies from Phase A
-            seen_components: Set of (sdk_name, file_path) tuples to avoid duplicates
 
         Returns:
             List of detected AI components
@@ -457,10 +486,14 @@ class CodeScanner(BaseScanner):
 
                                     # Create a model component
                                     if model_flags:
+                                        provider = llm_pat.provider
+                                        metadata = lookup_model(model_name)
+                                        if metadata:
+                                            provider = str(metadata["provider"])
                                         component = AIComponent(
                                             name=f"{llm_pat.sdk_name} Model",
                                             type=ComponentType.model,
-                                            provider=llm_pat.provider,
+                                            provider=provider,
                                             model_name=model_name,
                                             usage_type=llm_pat.usage_type,
                                             location=SourceLocation(
@@ -483,6 +516,7 @@ class CodeScanner(BaseScanner):
                         model_name = ""
                         sdk_flags: list[str] = []
 
+                        provider = llm_pat.provider
                         if llm_pat.model_extraction and usage_matched:
                             model_match = re.search(llm_pat.model_extraction, line)
                             if model_match:
@@ -496,13 +530,17 @@ class CodeScanner(BaseScanner):
                                 if not self._is_model_pinned(model_name):
                                     sdk_flags.append("unpinned_model")
 
+                                metadata = lookup_model(model_name)
+                                if metadata:
+                                    provider = str(metadata["provider"])
+
                         if is_shadow_ai:
                             sdk_flags.append("shadow_ai")
 
                         component = AIComponent(
                             name=llm_pat.sdk_name,
                             type=llm_pat.component_type,
-                            provider=llm_pat.provider,
+                            provider=provider,
                             model_name=model_name,
                             usage_type=llm_pat.usage_type,
                             location=SourceLocation(

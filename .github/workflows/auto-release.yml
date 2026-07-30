@@ -7,10 +7,6 @@ on:
     tags-ignore:
       - "**"
 
-permissions:
-  contents: write
-  id-token: write
-
 env:
   # Shared bump script sourced by each job
   BUMP_SCRIPT: |
@@ -60,6 +56,8 @@ env:
 
 jobs:
   detect-changes:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
     outputs:
@@ -69,7 +67,7 @@ jobs:
       sdk_go: ${{ steps.changes.outputs.sdk_go }}
       n8n_node: ${{ steps.changes.outputs.n8n_node }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
 
@@ -105,12 +103,15 @@ jobs:
 
   # ─── ai-bom → PyPI (trusted publishing) ───
   release-ai-bom:
+    permissions:
+      contents: write
+      id-token: write
     needs: detect-changes
     if: needs.detect-changes.outputs.ai_bom == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: { fetch-depth: 0, token: "${{ secrets.GIT_TOKEN }}" }
 
       - name: Bump version
@@ -121,17 +122,20 @@ jobs:
 
       - name: Update, commit, tag, push
         if: steps.bump.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          V="${{ steps.bump.outputs.version }}"
+          V="${VERSION}"
           sed -i "s/^__version__ = \".*\"/__version__ = \"${V}\"/" src/ai_bom/__init__.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/ai_bom/__init__.py
           git diff --staged --quiet || git commit -m "chore(release): ai-bom v${V} [skip ci]"
           git tag "v${V}"
+          git pull --rebase --autostash origin main
           git push origin main && git push origin "v${V}"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         if: steps.bump.outputs.skip != 'true'
         with: { python-version: "3.12" }
 
@@ -141,16 +145,19 @@ jobs:
 
       - name: Publish to PyPI
         if: steps.bump.outputs.skip != 'true'
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@v1.13.0
 
   # ─── trusera-sdk (Python Agent SDK) → PyPI ───
   release-agent-sdk:
+    permissions:
+      contents: write
+      id-token: write
     needs: detect-changes
     if: needs.detect-changes.outputs.agent_sdk == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: { fetch-depth: 0, token: "${{ secrets.GIT_TOKEN }}" }
 
       - name: Bump version
@@ -161,8 +168,10 @@ jobs:
 
       - name: Update, commit, tag, push
         if: steps.bump.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          V="${{ steps.bump.outputs.version }}"
+          V="${VERSION}"
           sed -i "s/^__version__ = \".*\"/__version__ = \"${V}\"/" trusera-agent-sdk/trusera_sdk/__init__.py
           sed -i "s/^version = \".*\"/version = \"${V}\"/" trusera-agent-sdk/pyproject.toml
           git config user.name "github-actions[bot]"
@@ -170,9 +179,10 @@ jobs:
           git add trusera-agent-sdk/trusera_sdk/__init__.py trusera-agent-sdk/pyproject.toml
           git diff --staged --quiet || git commit -m "chore(release): trusera-sdk v${V} [skip ci]"
           git tag "sdk-v${V}"
+          git pull --rebase --autostash origin main
           git push origin main && git push origin "sdk-v${V}"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         if: steps.bump.outputs.skip != 'true'
         with: { python-version: "3.12" }
 
@@ -182,18 +192,20 @@ jobs:
 
       - name: Publish to PyPI
         if: steps.bump.outputs.skip != 'true'
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@v1.13.0
         with:
           packages-dir: trusera-agent-sdk/dist/
           password: ${{ secrets.PYPI_API_TOKEN }}
 
   # ─── trusera-sdk (JS) → npm ───
   release-sdk-js:
+    permissions:
+      contents: write
     needs: detect-changes
     if: needs.detect-changes.outputs.sdk_js == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: { fetch-depth: 0, token: "${{ secrets.GIT_TOKEN }}" }
 
       - name: Bump version
@@ -202,20 +214,23 @@ jobs:
           eval "$BUMP_SCRIPT"
           bump_version 'js-v*' 'js-v' 'trusera-sdk-js/'
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         if: steps.bump.outputs.skip != 'true'
         with: { node-version: 20, registry-url: "https://registry.npmjs.org" }
 
       - name: Update, commit, tag, push
         if: steps.bump.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          V="${{ steps.bump.outputs.version }}"
+          V="${VERSION}"
           cd trusera-sdk-js && npm version "$V" --no-git-tag-version --allow-same-version && cd ..
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add trusera-sdk-js/package.json
           git diff --staged --quiet || git commit -m "chore(release): trusera-sdk-js v${V} [skip ci]"
           git tag "js-v${V}"
+          git pull --rebase --autostash origin main
           git push origin main && git push origin "js-v${V}"
 
       - name: Build & publish to npm
@@ -226,11 +241,13 @@ jobs:
 
   # ─── trusera-sdk-go → Go modules (tag only) ───
   release-sdk-go:
+    permissions:
+      contents: write
     needs: detect-changes
     if: needs.detect-changes.outputs.sdk_go == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: { fetch-depth: 0, token: "${{ secrets.GIT_TOKEN }}" }
 
       - name: Bump version
@@ -239,7 +256,7 @@ jobs:
           eval "$BUMP_SCRIPT"
           bump_version 'trusera-sdk-go/v*' 'trusera-sdk-go/v' 'trusera-sdk-go/'
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         if: steps.bump.outputs.skip != 'true'
         with: { go-version: "1.21" }
 
@@ -249,8 +266,10 @@ jobs:
 
       - name: Tag and push
         if: steps.bump.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          V="${{ steps.bump.outputs.version }}"
+          V="${VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag "trusera-sdk-go/v${V}"
@@ -259,11 +278,13 @@ jobs:
 
   # ─── n8n-nodes-trusera → npm ───
   release-n8n-node:
+    permissions:
+      contents: write
     needs: detect-changes
     if: needs.detect-changes.outputs.n8n_node == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: { fetch-depth: 0, token: "${{ secrets.GIT_TOKEN }}" }
 
       - name: Bump version
@@ -272,24 +293,27 @@ jobs:
           eval "$BUMP_SCRIPT"
           bump_version 'n8n-v*' 'n8n-v' 'n8n-node/'
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         if: steps.bump.outputs.skip != 'true'
         with: { node-version: 20, registry-url: "https://registry.npmjs.org" }
 
       - name: Update, commit, tag, push
         if: steps.bump.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          V="${{ steps.bump.outputs.version }}"
+          V="${VERSION}"
           cd n8n-node && npm version "$V" --no-git-tag-version --allow-same-version && cd ..
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add n8n-node/package.json
           git diff --staged --quiet || git commit -m "chore(release): n8n-nodes-trusera v${V} [skip ci]"
           git tag "n8n-v${V}"
+          git pull --rebase --autostash origin main
           git push origin main && git push origin "n8n-v${V}"
 
       - name: Build & publish to npm
         if: steps.bump.outputs.skip != 'true'
-        run: cd n8n-node && npm ci && npm run build && npm publish --access public
+        run: cd n8n-node && npm install && npm run build && npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM }}
